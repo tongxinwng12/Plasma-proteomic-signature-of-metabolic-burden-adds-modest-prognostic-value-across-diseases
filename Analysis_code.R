@@ -1,20 +1,8 @@
 # ============================================================================
-# ALL_IN_ONE_revised.R  —  complete analysis pipeline in a single file
-#
-# 修订版（基于 ALL_IN_ONE.R），修复以下在 local({}) 结构与 31 GB 内存机器上暴露的问题：
-#   1) clusterExport 默认从全局环境取变量 → 新增 cluster_export()，安全地构造导出环境
-#   2) 传给 worker 的函数把整个步骤局部环境（含大对象）一起序列化 → 包装 parLapply/parLapplyLB，
-#      发送前将函数闭包指向 globalenv（导出对象均已在 worker 全局环境）
-#   3) build_riskset 使用完整 171 列宽表 → 7 个步骤导出前裁剪到实际使用的列
-#   4) 按步骤限制并行数（全局 16；STEP 09 = 8；bootstrap = 6；STEP 18 = 2），不影响任何统计结果
-#   5) GSEA 中同一基因符号重复（NTproBNP→NPPB）导致静默失败 → 按 |t| 去重后运行
-#   6) STEP 18 打印在个别终点出错时崩溃 → 改为完整打印
-#   7) 路径可移植化：helpers_riskset.R 与 Fig2e 外部输入按 PROJ 定位；STEP 22 使用 PROJ 而非硬编码路径
-#   8) 图 2–4 版式与投稿版对齐：Fig2 增加子图 f（亚组 AUROC/R²）；Fig3 轴标签/图例措辞与内嵌比较组图例；
-#      Fig4 改为投稿版 layout A（a 三栏森林图 / b 双带散点 / c MBS 构成）；亚组计算步骤前移至绘图步骤之前
+# Analysis_code.R  —  complete, self-contained analysis pipeline in a single file
 #
 # Run:
-#   "D:/r语言/R-4.5.2/bin/Rscript.exe" --vanilla 03_code/ALL_IN_ONE.R
+#   Rscript Analysis_code.R      (set RAW_ROOT / PROJ_ROOT as needed)
 #
 # Order: cohort -> outcomes -> PheWAS -> proteomics -> incremental value ->
 #        joint strata -> mechanism -> ranking -> calibration/NRI ->
@@ -552,7 +540,6 @@ t_step <- Sys.time()
 local({
 # 03b_ph_check.R —— 补充比例风险检验：主模型中 206 个终点的 cox.zph 因罕见协变量水平导致奇异矩阵而失败；
 # 此处用简化模型（MBS + 年龄 + 性别）对全部终点统一检验 MBS 项
-source(HELPER)
 library(parallel)
 coh <- fread(file.path(DATA, "cohort.csv.gz"), colClasses = list(character = "f.eid"))
 pc <- fread(file.path(DATA, "phecode_cases_incident100.csv"), colClasses = list(character = "phecode"))
@@ -769,7 +756,6 @@ Sys.setenv(STEP = "05_incremental")
 t_step <- Sys.time()
 local({
 # 05_incremental.R —— PMBS 的增量预测价值（Early 拟合 → 冻结 → Late 评估）
-source(HELPER)
 library(parallel)
 t0 <- Sys.time()
 N_BOOT <- 1000L; MIN_EV <- 50L
@@ -867,7 +853,6 @@ Sys.setenv(STEP = "06_joint")
 t_step <- Sys.time()
 local({
 # 06_joint.R —— MBS × PMBS 联合分层（Late 队列）。主模型：联合分组 + 协变量（不再另做调整 MBS 的模型）
-source(HELPER)
 library(parallel)
 t0 <- Sys.time(); MIN_GRP <- 50L
 
@@ -1269,7 +1254,6 @@ t_step <- Sys.time()
 local({
 # 14_mechanism_attenuation.R —— PMBS 机制线索 (2)：
 #  (a) 在 MBS–疾病关联中，加入 PMBS 后 MBS 的 HR 被削弱多少（描述性，非因果中介）
-source(HELPER)
 library(parallel); library(glmnet); library(caret)
 t0 <- Sys.time(); set.seed(SEED)
 OUT <- file.path(ROOT, "06_mechanism", "tables")
@@ -1365,7 +1349,6 @@ local({
 # 16_supercore.R —— PMBS 中有没有"超级核心蛋白"？
 # 四个互补维度：(1) 权重 (2) drop-one 对验证集 R² 的贡献 (3) 跨代谢轴的广度 (4) 在 MBS 之外的疾病覆盖面；
 # 再用"前 k 个蛋白"曲线确定最小核心面板，并评估其在验证队列与增量预测上的表现。
-source(HELPER)
 library(parallel); library(glmnet); library(caret); library(pROC)
 t0 <- Sys.time(); set.seed(SEED)
 OUT <- file.path(ROOT, "06_mechanism", "tables")
@@ -1551,7 +1534,6 @@ Sys.setenv(STEP = "17_calibration_nri")
 t_step <- Sys.time()
 local({
 # 17_calibration_nri.R —— 校准斜率（模型 B、C）与 10 年风险的连续 NRI（生存版，Pencina 2011）；冻结推导队列模型，评估验证队列
-source(HELPER)
 library(parallel)
 coh <- fread(file.path(DATA, "cohort.csv.gz"), colClasses = list(character = "f.eid"))
 sc <- fread(file.path(DATA, "PMBS_scores.csv.gz"), colClasses = list(character = "f.eid"))
@@ -1946,7 +1928,6 @@ t_step <- Sys.time()
 local({
 # 18_competing_risk.R —— 死亡作为竞争事件：Fine–Gray 子分布 HR vs 原分析（死亡按删失，即病因别 HR）；MBS 每 1 分
 # 为控制计算量，对 12 个代表性终点使用随机 150,000 名参与者子样本（固定种子）
-source(HELPER)
 library(parallel)
 coh <- fread(file.path(DATA, "cohort.csv.gz"), colClasses = list(character = "f.eid"))
 dx_first <- fread(file.path(DATA, "dx_first.csv"), colClasses = list(character = c("f.eid", "phecode"))); dx_first[, first_date := as.IDate(first_date)]; setkey(dx_first, phecode)
