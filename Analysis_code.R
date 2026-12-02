@@ -1,6 +1,18 @@
 # ============================================================================
 # ALL_IN_ONE_revised.R  —  complete analysis pipeline in a single file
-
+#
+# 修订版（基于 ALL_IN_ONE.R），修复以下在 local({}) 结构与 31 GB 内存机器上暴露的问题：
+#   1) clusterExport 默认从全局环境取变量 → 新增 cluster_export()，安全地构造导出环境
+#   2) 传给 worker 的函数把整个步骤局部环境（含大对象）一起序列化 → 包装 parLapply/parLapplyLB，
+#      发送前将函数闭包指向 globalenv（导出对象均已在 worker 全局环境）
+#   3) build_riskset 使用完整 171 列宽表 → 7 个步骤导出前裁剪到实际使用的列
+#   4) 按步骤限制并行数（全局 16；STEP 09 = 8；bootstrap = 6；STEP 18 = 2），不影响任何统计结果
+#   5) GSEA 中同一基因符号重复（NTproBNP→NPPB）导致静默失败 → 按 |t| 去重后运行
+#   6) STEP 18 打印在个别终点出错时崩溃 → 改为完整打印
+#   7) 路径可移植化：helpers_riskset.R 与 Fig2e 外部输入按 PROJ 定位；STEP 22 使用 PROJ 而非硬编码路径
+#   8) 图 2–4 版式与投稿版对齐：Fig2 增加子图 f（亚组 AUROC/R²）；Fig3 轴标签/图例措辞与内嵌比较组图例；
+#      Fig4 改为投稿版 layout A（a 三栏森林图 / b 双带散点 / c MBS 构成）；亚组计算步骤前移至绘图步骤之前
+#
 # Run:
 #   "D:/r语言/R-4.5.2/bin/Rscript.exe" --vanilla 03_code/ALL_IN_ONE.R
 #
@@ -95,9 +107,33 @@ parLapplyLB  <- function(cl, X, fun, ...) parallel::parLapplyLB(cl, X, local_par
 
 
 PROJ <- file.path(ROOT, "王潼歆研究_投稿版_NatCommun(2)", "王潼歆研究_投稿版_NatCommun")
-# risk set 构建函数（多个步骤 source）；按 PROJ 定位，兼容旧位置
-HELPER <- resolve_input(file.path(PROJ, "03_code", "helpers_riskset.R"),
-                        "D:/00000000000学习资料/毕业论文/11.16最新版/王潼歆研究_投稿版_NatCommun(2)/王潼歆研究_投稿版_NatCommun/03_code/helpers_riskset.R")
+# helpers_riskset.R —— 疾病特异性风险集（landmark、排除表型、性别适用性）。
+build_riskset <- function(base_cohort, p, p_sex, dx_first, ex_long, extra_vars = character(0)) {
+  d <- if (p_sex == "males") base_cohort[Sex == 1] else if (p_sex == "females") base_cohort[Sex == 0] else copy(base_cohort)
+  d <- copy(d)
+  tg <- dx_first[.(p), .(f.eid, event_date = first_date), nomatch = 0]
+  d <- merge(d, tg, by = "f.eid", all.x = TRUE)
+  bad <- d[!is.na(event_date) & event_date <= landmark, f.eid]
+  ex <- ex_long[.(p), exclude_phecode, nomatch = 0]
+  if (length(ex)) {
+    e <- dx_first[J(ex), nomatch = 0][, .(ed = min(first_date)), by = f.eid]
+    e <- merge(e, d[, .(f.eid, landmark)], by = "f.eid"); bad <- c(bad, e[ed <= landmark, f.eid])
+  }
+  bad <- c(bad, d[!is.na(death_date) & death_date <= landmark, f.eid])
+  d <- d[!(f.eid %chin% unique(bad)) & censor_date > landmark]
+  d[, event := as.integer(!is.na(event_date) & event_date > landmark & event_date <= censor_date)]
+  d[, fu := as.numeric(fifelse(event == 1L, event_date, censor_date) - landmark) / 365.25]
+  d <- d[fu > 0]
+  covs <- if (p_sex == "both_sexes") COVARS else setdiff(COVARS, "Sex")
+  for (v in intersect(covs, FACTOR_VARS)) d[[v]] <- factor(d[[v]])
+  list(d = d, covs = covs)
+}
+prep_base <- function(coh, scores) {
+  b <- merge(coh, scores[, .(f.eid, split, PMBS)], by = "f.eid")
+  for (v in c("Date_of_attending0", "death_date", "censor_date")) b[[v]] <- as.IDate(b[[v]])
+  b[, landmark := Date_of_attending0 + LAG_DAYS]
+  b[censor_date > landmark]
+}
 
 # ============================================================================
 # STEP 01  01_build_cohort.R  (cohort construction, MBS, baseline tables)
