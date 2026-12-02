@@ -32,7 +32,6 @@ The entire pipeline is contained in a single script (`Analysis_code.R`, 22 seque
 | File | Description |
 |---|---|
 | `Analysis_code.R` | Complete analysis pipeline (all 22 steps, single file) |
-| `helpers_riskset.R` | Helper functions `build_riskset()` (disease-specific risk sets) and `prep_base()` |
 
 ## Software requirements
 
